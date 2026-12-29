@@ -16,7 +16,7 @@ import DriveImportModal from './components/DriveImportModal';
 import SetlistBar from './components/SetlistBar';
 import { useSetlists } from './hooks/useSetlists';
 import { libraryTags, setlistPosition, setlistSongs } from './services/songInfo';
-import { formFromStored, formToStored, playOrder } from './services/songForm';
+import { formFromStored, playOrder } from './services/songForm';
 import AuthModal from './components/AuthModal';
 import { ToastContainer } from './components/Toast';
 import { GuitarSong, Setlist, SongInfo, TabSection } from './types';
@@ -40,6 +40,12 @@ import { appPaths, parseAppRoute } from './services/routes';
 import { loadSessions, recordPlaybackPosition, recordSongOpened, sortByRecent } from './services/sessionHistory';
 import { AppDestination } from './components/AppRail';
 import { EditMode, loadEditMode, saveEditMode } from './services/lyricsEditor';
+import { EditorDocument, cloneDocument, documentFromSong, documentFingerprint, documentPayload } from './services/editorDocument';
+import { useSongDraft } from './hooks/useSongDraft';
+import DraftRecoveryModal from './components/DraftRecoveryModal';
+import CopySongModal from './components/CopySongModal';
+import { copySongData } from './services/songCopy';
+import PrintPreviewModal from './components/PrintPreviewModal';
 
 const App: React.FC = () => {
   const location = useLocation();
@@ -49,6 +55,8 @@ const App: React.FC = () => {
   const viewMode: 'home' | 'edit' | 'preview' = route.name === 'create' ? 'edit' : isSongWorkspace ? 'preview' : 'home';
   const [chordSheetOpen, setChordSheetOpen] = useState(false);
   const [infoSong, setInfoSong] = useState<GuitarSong | null>(null);
+  const [copySong, setCopySong] = useState<GuitarSong | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
   // undefined: closed; null: creating a new setlist.
   const [editingSetlist, setEditingSetlist] = useState<Setlist | null | undefined>(undefined);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -58,12 +66,12 @@ const App: React.FC = () => {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
-  const [isDirty, setIsDirty] = useState(false);
+  const [savedDocument, setSavedDocument] = useState<EditorDocument | null>(null);
+  const [serverModified, setServerModified] = useState(0);
   const [libraryReady, setLibraryReady] = useState(false);
   const [autosaveEnabled, setAutosaveEnabled] = useState(
     () => localStorage.getItem('guitarflow-autosave') !== 'false'
   );
-  const skipDirtyRef = useRef(true);
   const lastOpenedSongRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -93,13 +101,17 @@ const App: React.FC = () => {
     order,
   });
 
+  useEffect(() => {
+    playback.setPlayBpm(editor.bpm ?? DEFAULT_BPM);
+  }, [editor.bpm, playback.setPlayBpm]);
+
   // ─── Song library ──────────────────────────────────────────────────────────
   const library = useSongLibrary({
     onSongOpened: song => {
       editor.loadSong(song.title, song.sections, song.customChords || [], song.transposeOffset || 0, song.voicingPlan || {}, song.bpm ?? null, song.form);
       playback.setPlayBpm(song.bpm ?? DEFAULT_BPM);
-      skipDirtyRef.current = true;
-      setIsDirty(false);
+      setSavedDocument(documentFromSong(song));
+      setServerModified(song.lastModified);
     },
     onError: toast.error,
     onSuccess: toast.success,
@@ -109,6 +121,20 @@ const App: React.FC = () => {
     () => [...library.songs].sort((a, b) => b.lastModified - a.lastModified),
     [library.songs]
   );
+
+  const editorDocument: EditorDocument = useMemo(() => ({
+    title: editor.songTitle, sections: editor.sections, customChords: editor.customChords,
+    voicingPlan: editor.voicingPlan, transposeOffset: editor.transposeOffset, bpm: editor.bpm, form: editor.form,
+  }), [editor.songTitle, editor.sections, editor.customChords, editor.voicingPlan, editor.transposeOffset, editor.bpm, editor.form]);
+  const isDirty = Boolean(savedDocument && documentFingerprint(editorDocument) !== documentFingerprint(savedDocument));
+  const documentRef = useRef(editorDocument);
+  documentRef.current = editorDocument;
+  const workspaceIdentity = auth.user && library.currentSongId ? `${auth.user.id}:${library.currentSongId}` : '';
+  const identityRef = useRef(workspaceIdentity);
+  identityRef.current = workspaceIdentity;
+  const drafts = useSongDraft(auth.user && library.currentSongId && savedDocument && isSongWorkspace && libraryReady ? {
+    userId: String(auth.user.id), songId: library.currentSongId, baseModified: serverModified, baseline: savedDocument,
+  } : null, editorDocument, isDirty);
 
   useEffect(() => {
     if (location.pathname === '/') {
@@ -173,33 +199,18 @@ const App: React.FC = () => {
     recordPlaybackPosition(songId, sectionTitle, (playback.playIndex / playback.totalCols) * 100);
   }, [playback.playState, playback.playIndex, playback.totalCols, library.currentSongId, editor.sections]);
 
-  const performSave = useCallback(() => {
-    library.saveCurrentSong({
-      title: editor.songTitle,
-      sections: editor.sections,
-      customChords: editor.customChords,
-      voicingPlan: editor.voicingPlan,
-      transposeOffset: editor.transposeOffset,
-      bpm: editor.bpm,
-      form: formToStored(editor.form, editor.sections),
-    });
-  }, [library, editor.songTitle, editor.sections, editor.customChords, editor.voicingPlan, editor.transposeOffset, editor.bpm, editor.form]);
-
-  useEffect(() => {
-    if (viewMode === 'home' || !library.currentSongId) return;
-    if (skipDirtyRef.current) {
-      skipDirtyRef.current = false;
-      return;
-    }
-    setIsDirty(true);
-  }, [editor.sections, editor.songTitle, editor.customChords, editor.voicingPlan, editor.transposeOffset, editor.bpm, editor.form, viewMode, library.currentSongId]);
-
-  useEffect(() => {
-    if (library.saveStatus === 'saved') {
-      setIsDirty(false);
-      skipDirtyRef.current = true;
-    }
-  }, [library.saveStatus]);
+  const performSave = useCallback(async () => {
+    if (drafts.blocked) return;
+    const submitted = cloneDocument(documentRef.current);
+    const identity = identityRef.current;
+    const saved = await library.saveCurrentSong(documentPayload(submitted));
+    if (!saved || identityRef.current !== identity) return;
+    setSavedDocument(documentFromSong(saved));
+    setServerModified(saved.lastModified);
+    drafts.acknowledgeSave(submitted);
+    // Saving updates IDs and the dirty baseline, not the user's undo history.
+    editor.reconcileSavedIds(submitted.sections, saved.sections);
+  }, [drafts.blocked, drafts.acknowledgeSave, library.saveCurrentSong, editor.reconcileSavedIds]);
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
@@ -216,7 +227,7 @@ const App: React.FC = () => {
     enabled: autosaveEnabled,
     delayMs: 30000,
     isDirty,
-    canSave: viewMode !== 'home' && !!library.currentSongId && library.saveStatus !== 'saving',
+    canSave: viewMode !== 'home' && !!library.currentSongId && library.saveStatus !== 'saving' && !drafts.blocked,
     onSave: performSave,
   });
 
@@ -368,15 +379,8 @@ const App: React.FC = () => {
   };
 
   const triggerPdfExport = () => {
-    // Use afterprint event instead of a setTimeout chain to avoid race conditions
-    if (route.name === 'create' && library.currentSongId) {
-      const returnPath = appPaths.create(library.currentSongId);
-      window.addEventListener('afterprint', () => navigate(returnPath), { once: true });
-      navigate(appPaths.practice(library.currentSongId));
-      setTimeout(() => window.print(), 300);
-    } else {
-      window.print();
-    }
+    setIsExportOpen(false);
+    setPrintOpen(true);
   };
 
   const triggerMusicXmlExport = () => {
@@ -621,6 +625,7 @@ const App: React.FC = () => {
           onOpenRead={song => handleOpenLibrarySongInMode(song, 'practice')}
           onOpenPractice={song => handleOpenLibrarySongInMode(song, 'practice')}
           onDelete={handleDeleteLibrarySong}
+          onCopy={song => runWhenSignedIn(() => setCopySong(song))}
           onImportGflow={handleImportFile}
           onImportFromDrive={isDriveConfigured() ? () => void openDriveImport() : undefined}
           onBackupToDrive={isDriveConfigured() ? () => void backupLibraryToDrive() : undefined}
@@ -663,6 +668,12 @@ const App: React.FC = () => {
             onClose={() => setInfoSong(null)}
           />
         )}
+        {copySong && <CopySongModal song={copySong} onClose={() => setCopySong(null)} onCreate={async title => {
+          const song = await library.createNewSong(copySongData(copySong, title));
+          if (!song) return false;
+          navigate(appPaths.create(song.id));
+          return true;
+        }} />}
         {editingSetlist !== undefined && (
           <SetlistModal
             setlist={editingSetlist}
@@ -707,7 +718,7 @@ const App: React.FC = () => {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         autosaveEnabled={autosaveEnabled}
         onToggleAutosave={toggleAutosave}
-        saveStatus={library.saveStatus}
+        saveStatus={isDirty && library.saveStatus === 'saved' ? 'idle' : library.saveStatus}
         onSave={saveCurrentSong}
         isExportOpen={isExportOpen}
         onToggleExport={() => setIsExportOpen(v => !v)}
@@ -724,6 +735,27 @@ const App: React.FC = () => {
         onLogout={handleLogout}
       />
 
+      <div className="flex min-h-8 items-center gap-3 border-b border-slate-200 px-4 text-xs dark:border-zinc-800" role="status" aria-live="polite">
+        <span>{isDirty ? '尚有未儲存的修改' : '內容已與伺服器同步'}</span>
+        {drafts.status === 'saved' && isDirty && <span>草稿已暫存在這個瀏覽器</span>}
+        {drafts.status === 'error' && <span className="text-amber-700 dark:text-amber-300">無法暫存本機草稿，請記得儲存或匯出檔案。</span>}
+      </div>
+      {drafts.pending && <DraftRecoveryModal
+        draft={drafts.pending}
+        serverModified={serverModified}
+        onDiscard={() => { if (drafts.pending) void drafts.settle(drafts.pending); }}
+        onRestore={() => {
+          const draft = drafts.pending;
+          if (!draft) return;
+          const content = documentPayload(draft.document);
+          setAutosaveEnabled(false);
+          localStorage.setItem('guitarflow-autosave', 'false');
+          editor.restoreDocument(draft.document);
+          playback.setPlayBpm(content.bpm ?? DEFAULT_BPM);
+          void drafts.settle(draft);
+        }}
+      />}
+
       {activeSetlist && 'songId' in route && (() => {
         const position = setlistPosition(activeSetlist, librarySongs, route.songId);
         return position && (
@@ -736,6 +768,7 @@ const App: React.FC = () => {
         );
       })()}
 
+      {printOpen && <PrintPreviewModal document={editorDocument} artist={currentLibrarySong?.artist} chordLibrary={editor.chordLibrary} onClose={() => setPrintOpen(false)} />}
       {/* ─ Main ───────────────────────────────────────────────────────────── */}
       <main className="flex-1 flex overflow-hidden pb-16 lg:pb-0">
         {route.name === 'create' && (
@@ -754,6 +787,8 @@ const App: React.FC = () => {
             onAddSection={editor.addSection}
             onMoveSection={editor.moveSection}
             onDeleteSection={editor.deleteSection}
+            onCopySection={editor.duplicateSection}
+            onApplySections={editor.setSections}
             onUpdateSectionTitle={title => editor.updateSectionTitle(editor.activeSectionId, title)}
             onSetTimeSignature={ts => editor.setTimeSignature(editor.activeSectionId, ts)}
             onSetCapo={capo => editor.setCapo(editor.activeSectionId, capo)}
@@ -801,8 +836,9 @@ const App: React.FC = () => {
               melodyRange={currentLibrarySong?.melodyRange ?? null}
               onSaveMelodyRange={range => { if (currentLibrarySong) void saveSongInfo(currentLibrarySong, { melodyRange: range }); }}
               onApplyKey={(transpose, capo, assumedOriginalKey) => {
-                editor.setTransposeOffset(transpose);
-                editor.setCapo(null, capo);
+                editor.restoreDocument({ ...documentRef.current, transposeOffset: transpose,
+                  sections: documentRef.current.sections.map(section => ({ ...section, capo })),
+                });
                 if (assumedOriginalKey && currentLibrarySong) void saveSongInfo(currentLibrarySong, { originalKey: assumedOriginalKey });
                 toast.success(capo === 0 ? '已改調，不用夾 Capo' : `已改調，Capo 夾第 ${capo} 格`);
               }}

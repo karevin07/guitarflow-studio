@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { GuitarSong, TabSection, ChordDefinition, SongVoicingPlan } from '../types';
 import { api } from '../services/api';
 import { StoredFormEntry } from '../services/songForm';
@@ -13,6 +13,10 @@ export const useSongLibrary = ({ onSongOpened, onError, onSuccess }: UseSongLibr
   const [songs, setSongs] = useState<GuitarSong[]>([]);
   const [currentSongId, setCurrentSongId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const saving = useRef(false);
+  const saveRevision = useRef(0);
+  const selectedSong = useRef(currentSongId);
+  selectedSong.current = currentSongId;
 
   const fetchSongs = useCallback(async () => {
     try {
@@ -63,16 +67,27 @@ export const useSongLibrary = ({ onSongOpened, onError, onSuccess }: UseSongLibr
 
   const saveCurrentSong = useCallback(
     async (songData: { title: string; sections: TabSection[]; customChords: ChordDefinition[]; transposeOffset: number; voicingPlan: SongVoicingPlan; bpm: number | null; form: StoredFormEntry[] }) => {
-      if (!currentSongId) return;
+      if (!currentSongId || saving.current) return null;
+      saving.current = true;
+      const revision = ++saveRevision.current;
+      const savingSongId = currentSongId;
       setSaveStatus('saving');
       try {
         const saved = await api.updateSong(currentSongId, songData as Omit<GuitarSong, 'id'>);
         setSongs(prev => prev.map(s => (s.id === currentSongId ? saved : s)));
-        setSaveStatus('saved');
-        setTimeout(() => setSaveStatus('idle'), 2000);
+        if (selectedSong.current === savingSongId) {
+          setSaveStatus('saved');
+          setTimeout(() => {
+            if (selectedSong.current === savingSongId && saveRevision.current === revision) setSaveStatus('idle');
+          }, 2000);
+        }
+        return saved;
       } catch {
         setSaveStatus('idle');
         onError('Failed to save. Check your connection and try again.');
+        return null;
+      } finally {
+        saving.current = false;
       }
     },
     [currentSongId, onError]

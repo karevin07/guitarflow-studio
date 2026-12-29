@@ -1,23 +1,37 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useReducer, type SetStateAction } from 'react';
 import { TabSection, ChordDefinition, SongVoicingPlan } from '../types';
 import { api } from '../services/api';
 import { detectChordFromColumn, labelChordColumn } from '../services/chordDetector';
 import { DEFAULT_TIME_SIGNATURE } from '../constants/practice';
 import { SongFormEntry, formFromStored } from '../services/songForm';
+import { EditorDocument } from '../services/editorDocument';
+import { createEditorHistory, editorHistoryReducer } from '../services/editorHistory';
+import { copySection } from '../services/songCopy';
 
 export const createEmptyMeasure = (): string[][] =>
   Array.from({ length: 6 }, () => Array(16).fill('-'));
 
 export const useEditorState = () => {
-  const [songTitle, setSongTitle] = useState('My Awesome Riff');
-  const [sections, setSections] = useState<TabSection[]>([]);
-  const [customChords, setCustomChords] = useState<ChordDefinition[]>([]);
+  const [state, dispatch] = useReducer(editorHistoryReducer, {
+    title: '未命名歌曲', sections: [], customChords: [], voicingPlan: {}, transposeOffset: 0, bpm: null, form: [],
+  }, createEditorHistory);
+  const document = state.entries[state.index];
+  const { title: songTitle, sections, customChords, transposeOffset, voicingPlan, bpm, form } = document;
+  const history = state.entries;
+  const historyIndex = state.index;
   const [globalChords, setGlobalChords] = useState<ChordDefinition[]>([]);
-  const [transposeOffset, setTransposeOffset] = useState(0);
-  const [voicingPlan, setVoicingPlan] = useState<SongVoicingPlan>({});
-  const [bpm, setBpm] = useState<number | null>(null);
-  // Play order by section id; entries for deleted sections are kept (undo may bring them back) and skipped when used.
-  const [form, setForm] = useState<SongFormEntry[]>([]);
+  const changeField = useCallback(<K extends keyof EditorDocument>(field: K, value: SetStateAction<EditorDocument[K]>, group?: string) => {
+    dispatch({ type: 'change', now: Date.now(), group, apply: previous => ({
+      ...previous, [field]: typeof value === 'function' ? (value as (current: EditorDocument[K]) => EditorDocument[K])(previous[field]) : value,
+    }) });
+  }, []);
+  const setSongTitle = useCallback((value: SetStateAction<string>) => changeField('title', value, 'title'), [changeField]);
+  const setSections = useCallback((value: SetStateAction<TabSection[]>) => changeField('sections', value), [changeField]);
+  const setCustomChords = useCallback((value: SetStateAction<ChordDefinition[]>) => changeField('customChords', value), [changeField]);
+  const setTransposeOffset = useCallback((value: SetStateAction<number>) => changeField('transposeOffset', value), [changeField]);
+  const setVoicingPlan = useCallback((value: SetStateAction<SongVoicingPlan>) => changeField('voicingPlan', value), [changeField]);
+  const setBpm = useCallback((value: SetStateAction<number | null>) => changeField('bpm', value, 'bpm'), [changeField]);
+  const setForm = useCallback((value: SetStateAction<SongFormEntry[]>) => changeField('form', value), [changeField]);
 
   const [activeSectionId, setActiveSectionId] = useState<string>('');
   const [selection, setSelectionRaw] = useState<{
@@ -28,8 +42,6 @@ export const useEditorState = () => {
   } | null>(null);
   const [previewChord, setPreviewChord] = useState<ChordDefinition | null>(null);
 
-  const [history, setHistory] = useState<TabSection[][]>([]);
-  const [historyIndex, setHistoryIndex] = useState(0);
 
   useEffect(() => {
     api.fetchGlobalChords()
@@ -48,63 +60,23 @@ export const useEditorState = () => {
     []
   );
 
-  /** Load a song's data into the editor (called when opening a song) */
+  /** Opening another song starts a new history; restoration adds one reversible change. */
   const loadSong = useCallback(
     (title: string, newSections: TabSection[], chords: ChordDefinition[], transpose: number, plan: SongVoicingPlan = {}, songBpm: number | null = null, storedForm: unknown = []) => {
-      setSongTitle(title);
-      setSections(newSections);
-      setCustomChords(chords);
-      setTransposeOffset(transpose);
-      setVoicingPlan(plan);
-      setBpm(songBpm);
-      setForm(formFromStored(storedForm, newSections));
+      dispatch({ type: 'load', document: { title, sections: newSections, customChords: chords,
+        transposeOffset: transpose, voicingPlan: plan, bpm: songBpm, form: formFromStored(storedForm, newSections) } });
       setActiveSectionId(newSections[0]?.id || '');
-      setHistory([newSections]);
-      setHistoryIndex(0);
       setSelectionRaw(null);
       setPreviewChord(null);
-    },
-    []
+    }, [],
   );
-
-  const commitToHistory = useCallback((newSections: TabSection[]) => {
-    setHistory(prev => {
-      const nextHistory = prev.slice(0, prev.length); // keep reference
-      // We use the functional form to access current historyIndex
-      return nextHistory;
-    });
-    // Use functional updates to avoid stale closure issues
-    setHistoryIndex(prevIdx => {
-      const nextHistory = history.slice(0, prevIdx + 1);
-      nextHistory.push(JSON.parse(JSON.stringify(newSections)));
-      if (nextHistory.length > 50) nextHistory.shift();
-      setHistory(nextHistory);
-      setSections(newSections);
-      return nextHistory.length - 1;
-    });
-  }, [history]);
-
-  const undo = useCallback(() => {
-    setHistoryIndex(prevIdx => {
-      if (prevIdx > 0) {
-        const nextIndex = prevIdx - 1;
-        setSections(JSON.parse(JSON.stringify(history[nextIndex])));
-        return nextIndex;
-      }
-      return prevIdx;
-    });
-  }, [history]);
-
-  const redo = useCallback(() => {
-    setHistoryIndex(prevIdx => {
-      if (prevIdx < history.length - 1) {
-        const nextIndex = prevIdx + 1;
-        setSections(JSON.parse(JSON.stringify(history[nextIndex])));
-        return nextIndex;
-      }
-      return prevIdx;
-    });
-  }, [history]);
+  const restoreDocument = useCallback((value: EditorDocument) => {
+    dispatch({ type: 'change', apply: () => value, now: Date.now() });
+    setSelectionRaw(null);
+  }, []);
+  const commitToHistory = useCallback((newSections: TabSection[]) => setSections(newSections), [setSections]);
+  const undo = useCallback(() => dispatch({ type: 'undo' }), []);
+  const redo = useCallback(() => dispatch({ type: 'redo' }), []);
 
   const updateLyric = useCallback((sectionId: string, mIdx: number, cIdx: number, text: string) => {
     setSections(prev => {
@@ -115,17 +87,9 @@ export const useEditorState = () => {
         newLyrics[mIdx][cIdx] = text || null;
         return { ...sec, lyrics: newLyrics };
       });
-      // commit inline
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   /** Set one section's capo, or every section's when sectionId is null. */
   const setCapo = useCallback((sectionId: string | null, fret: number) => {
@@ -133,32 +97,18 @@ export const useEditorState = () => {
       const next = prev.map(sec =>
         sectionId === null || sec.id === sectionId ? { ...sec, capo: fret } : sec
       );
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const setTimeSignature = useCallback((sectionId: string, timeSignature: [number, number]) => {
     setSections(prev => {
       const next = prev.map(sec =>
         sec.id === sectionId ? { ...sec, timeSignature } : sec
       );
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const addMeasure = useCallback((sectionId: string) => {
     setSections(prev => {
@@ -171,16 +121,9 @@ export const useEditorState = () => {
           lyrics: [...sec.lyrics, Array(16).fill(null)],
         };
       });
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const deleteMeasure = useCallback((sectionId: string, mIdx: number) => {
     setSections(prev => {
@@ -195,17 +138,10 @@ export const useEditorState = () => {
         newLyrics.splice(mIdx, 1);
         return { ...sec, measures: newMeasures, chords: newChords, lyrics: newLyrics };
       });
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
     setSelectionRaw(null);
-  }, [history]);
+  }, [setSections]);
 
   const copyMeasure = useCallback((sectionId: string, mIdx: number) => {
     setSections(prev => {
@@ -219,16 +155,9 @@ export const useEditorState = () => {
         newLyrics.splice(mIdx + 1, 0, [...newLyrics[mIdx]]);
         return { ...sec, measures: newMeasures, chords: newChords, lyrics: newLyrics };
       });
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const clearColumn = useCallback((sectionId: string, mIdx: number, cIdx: number) => {
     setSections(prev => {
@@ -244,47 +173,24 @@ export const useEditorState = () => {
         newLyrics[mIdx][cIdx] = null;
         return { ...sec, measures: newMeasures, chords: newChords, lyrics: newLyrics };
       });
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const updateSectionTitle = useCallback((sectionId: string, title: string) => {
     setSections(prev => {
       const next = prev.map(sec => (sec.id === sectionId ? { ...sec, title } : sec));
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const deleteSection = useCallback((sectionId: string) => {
     setSections(prev => {
       if (prev.length <= 1) return prev;
       const next = prev.filter(sec => sec.id !== sectionId);
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
-      setActiveSectionId(current => (current === sectionId ? next[0]?.id ?? current : current));
-      setSelectionRaw(null);
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const moveSection = useCallback((sectionId: string, direction: 'up' | 'down') => {
     setSections(prev => {
@@ -294,16 +200,9 @@ export const useEditorState = () => {
       if (swapIdx < 0 || swapIdx >= prev.length) return prev;
       const next = [...prev];
       [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   const addSection = useCallback(() => {
     const newId = Math.random().toString(36).slice(2, 11);
@@ -320,17 +219,10 @@ export const useEditorState = () => {
           lyrics: [Array(16).fill(null)],
         },
       ];
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
     setActiveSectionId(newId);
-  }, [history]);
+  }, [setSections]);
 
   const insertSectionAfter = useCallback((afterSectionId: string, section: Omit<TabSection, 'id'>) => {
     const newId = Math.random().toString(36).slice(2, 11);
@@ -338,18 +230,23 @@ export const useEditorState = () => {
       const index = prev.findIndex(candidate => candidate.id === afterSectionId);
       const next = [...prev];
       next.splice(index < 0 ? prev.length : index + 1, 0, { ...section, id: newId });
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
     setActiveSectionId(newId);
     return newId;
-  }, [history]);
+  }, [setSections]);
+
+  const duplicateSection = useCallback((sectionId: string) => {
+    const source = sections.find(section => section.id === sectionId);
+    if (!source) return;
+    const copy = copySection(source);
+    setSections(previous => {
+      const index = previous.findIndex(section => section.id === sectionId);
+      return index < 0 ? previous : [...previous.slice(0, index + 1), copy, ...previous.slice(index + 1)];
+    });
+    setActiveSectionId(copy.id);
+    setSelectionRaw(null);
+  }, [sections, setSections]);
 
   const applyChordToColumn = useCallback(
     (sectionId: string, mIdx: number, cIdx: number, chord: ChordDefinition) => {
@@ -364,17 +261,10 @@ export const useEditorState = () => {
           newChords[mIdx][cIdx] = chord.name;
           return { ...sec, measures: newMeasures, chords: newChords };
         });
-        setHistoryIndex(prevIdx => {
-          const nextHistory = history.slice(0, prevIdx + 1);
-          nextHistory.push(JSON.parse(JSON.stringify(next)));
-          if (nextHistory.length > 50) nextHistory.shift();
-          setHistory(nextHistory);
-          return nextHistory.length - 1;
-        });
         return next;
       });
     },
-    [history]
+    [setSections]
   );
 
   const handleChordNameChange = useCallback(
@@ -397,33 +287,19 @@ export const useEditorState = () => {
           }
           return { ...sec, chords: newChords };
         });
-        setHistoryIndex(prevIdx => {
-          const nextHistory = history.slice(0, prevIdx + 1);
-          nextHistory.push(JSON.parse(JSON.stringify(next)));
-          if (nextHistory.length > 50) nextHistory.shift();
-          setHistory(nextHistory);
-          return nextHistory.length - 1;
-        });
         return next;
       });
     },
-    [history, chordLibrary]
+    [setSections, chordLibrary]
   );
 
   /** Set the accompaniment pattern of one section, or of every section when sectionId is null. */
   const setSectionPattern = useCallback((sectionId: string | null, pattern: string) => {
     setSections(prev => {
       const next = prev.map(sec => (sectionId === null || sec.id === sectionId ? { ...sec, pattern } : sec));
-      setHistoryIndex(prevIdx => {
-        const nextHistory = history.slice(0, prevIdx + 1);
-        nextHistory.push(JSON.parse(JSON.stringify(next)));
-        if (nextHistory.length > 50) nextHistory.shift();
-        setHistory(nextHistory);
-        return nextHistory.length - 1;
-      });
       return next;
     });
-  }, [history]);
+  }, [setSections]);
 
   /** Set only the chord symbol at a column; unlike handleChordNameChange it never writes tab frets. */
   const setChordName = useCallback(
@@ -440,17 +316,10 @@ export const useEditorState = () => {
           newChords[mIdx][cIdx] = nextName;
           return { ...sec, chords: newChords };
         });
-        setHistoryIndex(prevIdx => {
-          const nextHistory = history.slice(0, prevIdx + 1);
-          nextHistory.push(JSON.parse(JSON.stringify(next)));
-          if (nextHistory.length > 50) nextHistory.shift();
-          setHistory(nextHistory);
-          return nextHistory.length - 1;
-        });
         return next;
       });
     },
-    [history]
+    [setSections]
   );
 
   const confirmDetectedChordName = useCallback(
@@ -458,17 +327,10 @@ export const useEditorState = () => {
       setSections(prev => {
         const next = labelChordColumn(prev, sectionId, mIdx, cIdx, name);
         if (next.every((section, index) => section === prev[index])) return prev;
-        setHistoryIndex(prevIdx => {
-          const nextHistory = history.slice(0, prevIdx + 1);
-          nextHistory.push(JSON.parse(JSON.stringify(next)));
-          if (nextHistory.length > 50) nextHistory.shift();
-          setHistory(nextHistory);
-          return nextHistory.length - 1;
-        });
         return next;
       });
     },
-    [history]
+    [setSections]
   );
 
   const handleDropChord = useCallback(
@@ -511,6 +373,20 @@ export const useEditorState = () => {
     [previewChord, selection, chordLibrary]
   );
 
+  /** Apply server-assigned IDs to all undo entries without creating a user edit. */
+  const reconcileSavedIds = useCallback((submitted: TabSection[], saved: TabSection[]) => {
+    const ids: Array<[string, string]> = submitted.flatMap((section, index) => saved[index] ? [[section.id, saved[index].id]] : []);
+    const map = new Map(ids);
+    dispatch({ type: 'reconcile', ids });
+    setActiveSectionId(current => map.get(current) ?? current);
+    setSelectionRaw(current => current ? { ...current, sectionId: map.get(current.sectionId) ?? current.sectionId } : null);
+  }, []);
+
+  useEffect(() => {
+    if (!sections.some(section => section.id === activeSectionId)) setActiveSectionId(sections[0]?.id ?? '');
+    if (selection && !sections.some(section => section.id === selection.sectionId && section.measures[selection.measureIdx])) setSelectionRaw(null);
+  }, [sections, activeSectionId, selection]);
+
   return {
     // State
     songTitle, setSongTitle,
@@ -527,12 +403,13 @@ export const useEditorState = () => {
     history, historyIndex,
     chordLibrary,
     // Actions
-    loadSong,
+    loadSong, restoreDocument,
+    reconcileSavedIds,
     commitToHistory,
     undo, redo,
     updateLyric, setCapo, setTimeSignature, setSectionPattern,
     addMeasure, deleteMeasure, copyMeasure, clearColumn,
-    addSection, insertSectionAfter, updateSectionTitle, deleteSection, moveSection,
+    addSection, insertSectionAfter, duplicateSection, updateSectionTitle, deleteSection, moveSection,
     applyChordToColumn,
     handleChordNameChange, setChordName, confirmDetectedChordName, handleDropChord, handleChordInput,
     getActiveChord,

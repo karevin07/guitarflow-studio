@@ -29,11 +29,10 @@ docker compose --env-file .env.local up -d --build --force-recreate frontend
 
 ## Tailscale HTTPS
 
-若 Tailnet 已開啟 HTTPS 憑證，可用 Tailscale Serve 轉送到前端。以下 IP 是範例：
+若 Tailnet 已開啟 HTTPS 憑證，可用 Tailscale Serve 轉送到本機的前端：
 
 ```bash
-sudo tailscale serve --bg --https=8443 http://100.64.0.10:3003
-tailscale serve status
+make tailscale-serve
 ```
 
 把 Serve 顯示的 HTTPS origin 加到 Google 的已授權來源，再把主機名稱加入 `VITE_ALLOWED_HOSTS` 和 `DJANGO_ALLOWED_HOSTS`，並更新 `DJANGO_CORS_ORIGINS`。重新建立容器後，就可以用這個 HTTPS 網址開啟應用程式。

@@ -46,7 +46,7 @@ const ChordDiagram: React.FC<ChordDiagramProps> = ({ chord, size = 160, theme, v
     }));
 
     const chart = new SVGuitarChord(containerRef.current);
-    const isDark = theme === 'dark' || document.documentElement.classList.contains('dark');
+    const isDark = theme ? theme === 'dark' : document.documentElement.classList.contains('dark');
 
     // Apply premium dark/light theme colors to SVGuitar configuration
     chart.configure({
@@ -80,7 +80,7 @@ const ChordDiagram: React.FC<ChordDiagramProps> = ({ chord, size = 160, theme, v
     }
   }, [chord, theme]);
 
-  const isDark = theme === 'dark' || document.documentElement.classList.contains('dark');
+  const isDark = theme ? theme === 'dark' : document.documentElement.classList.contains('dark');
 
   return (
     <div className={`flex flex-col items-center h-full overflow-hidden w-full transition-all ${

@@ -8,12 +8,17 @@ FRONTEND := frontend
 UV      := uv
 NPM     := npm
 
+# Machine-specific settings such as the Tailscale host names (see docs/TAILSCALE_DOCKER_TESTING.md).
+ENV_FILE ?= $(wildcard .env.tailscale.local)
+COMPOSE := docker compose $(if $(ENV_FILE),--env-file $(ENV_FILE))
+TAILSCALE_HTTPS_PORT ?= 8443
+
 .PHONY: install install-backend install-frontend \
         dev dev-backend dev-frontend \
         format format-backend format-frontend \
         test test-backend test-frontend \
         build \
-        docker docker-down docker-logs \
+        docker docker-down docker-logs tailscale-serve \
         clean \
         help
 
@@ -71,13 +76,17 @@ build:  ## build frontend production bundle
 ##@ Docker
 
 docker:  ## start full stack with Docker Compose (detached)
-	docker compose up -d --build
+	$(COMPOSE) up -d --build
 
 docker-down:  ## stop and remove Docker Compose containers
-	docker compose down
+	$(COMPOSE) down
 
 docker-logs:  ## tail logs from all Docker Compose services
-	docker compose logs -f
+	$(COMPOSE) logs -f
+
+tailscale-serve:  ## serve the frontend to the Tailnet over HTTPS (needs sudo once)
+	sudo tailscale serve --bg --https=$(TAILSCALE_HTTPS_PORT) http://127.0.0.1:$(or $(APP_FRONTEND_PORT),3003)
+	@tailscale serve status
 
 ##@ Cleanup
 

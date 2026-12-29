@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Plus, ChevronDown, ChevronUp, Trash2, Guitar, ListMusic } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Copy, Plus, ChevronDown, ChevronUp, Trash2, Guitar, ListMusic } from 'lucide-react';
 import EditScoreView from './EditScoreView';
 import EditInspectorPanel from './EditInspectorPanel';
 import FretboardDock from './FretboardDock';
@@ -8,6 +8,7 @@ import { EditMode } from '../services/lyricsEditor';
 import { TabSection, ChordDefinition } from '../types';
 import { TechniqueInputHint } from '../services/tabNotation';
 import { detectChordCandidatesFromColumn } from '../services/chordDetector';
+import BulkEditModal from './BulkEditModal';
 
 interface EditorSelection {
   sectionId: string;
@@ -37,6 +38,8 @@ interface EditViewProps {
   onAddSection: () => void;
   onMoveSection: (id: string, direction: 'up' | 'down') => void;
   onDeleteSection: (id: string) => void;
+  onCopySection: (id: string) => void;
+  onApplySections: (sections: TabSection[]) => void;
   onUpdateSectionTitle: (title: string) => void;
   onSetTimeSignature: (ts: [number, number]) => void;
   onSetCapo: (capo: number) => void;
@@ -91,6 +94,8 @@ const EditView: React.FC<EditViewProps> = ({
   onAddSection,
   onMoveSection,
   onDeleteSection,
+  onCopySection,
+  onApplySections,
   onUpdateSectionTitle,
   onSetTimeSignature,
   onSetCapo,
@@ -113,6 +118,7 @@ const EditView: React.FC<EditViewProps> = ({
   onEditModeChange,
   onSetChordName,
 }) => {
+  const [bulkOpen, setBulkOpen] = useState(false);
   const currentSection = sections.find(s => s.id === activeSectionId);
   const selectedColumn = selection && currentSection?.id === selection.sectionId
     ? currentSection.measures[selection.measureIdx]?.map(string => string[selection.colIdx])
@@ -244,7 +250,7 @@ const EditView: React.FC<EditViewProps> = ({
                 <Plus size={15} />
               </button>
             </div>
-            <div className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 dark:border-zinc-800 dark:bg-zinc-950 sm:px-6">
+            <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 dark:border-zinc-800 dark:bg-zinc-950 sm:px-6">
               <span className="text-[11px] font-semibold text-slate-500 dark:text-zinc-400">編輯方式</span>
               <div className="flex rounded-xl bg-slate-100 p-1 dark:bg-zinc-900" role="tablist" aria-label="編輯方式">
                 {EDIT_MODES.map(mode => (
@@ -260,6 +266,9 @@ const EditView: React.FC<EditViewProps> = ({
                   </button>
                 ))}
               </div>
+              <button type="button" onClick={() => onCopySection(currentSection.id)} className="flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold dark:border-zinc-700"><Copy size={14} />複製段落</button>
+              <button type="button" onClick={() => setBulkOpen(true)} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs font-semibold dark:border-zinc-700">批次編輯</button>
+              <div className="flex gap-2 sm:hidden"><button type="button" onClick={onUndo} disabled={!canUndo} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs disabled:opacity-30 dark:border-zinc-700">復原</button><button type="button" onClick={onRedo} disabled={!canRedo} className="min-h-11 rounded-xl border border-slate-200 px-3 text-xs disabled:opacity-30 dark:border-zinc-700">重做</button></div>
             </div>
             {editMode === 'lyrics' ? (
               <LyricsChordEditor
@@ -338,6 +347,7 @@ const EditView: React.FC<EditViewProps> = ({
         }}
         onChordClick={onChordInput}
       />}
+      {bulkOpen && currentSection && <BulkEditModal sections={sections} activeSectionId={currentSection.id} onApply={onApplySections} onClose={() => setBulkOpen(false)} />}
     </>
   );
 };

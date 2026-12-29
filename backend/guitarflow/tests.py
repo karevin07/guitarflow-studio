@@ -127,6 +127,33 @@ class GuitarSongAPITests(AuthenticatedAPITestCase):
         updated = self.client.patch(reverse('song-detail', args=[song['id']]), {'title': 'Kept'}, format='json').json()
         self.assertEqual(updated['createdAt'], song['createdAt'])
 
+    def test_copy_payload_creates_independent_owned_song_and_sections(self):
+        source = self.client.post(self.song_url, {
+            'title': 'Original', 'artist': 'Demo', 'favorite': True,
+            'melodyRange': {'low': 60, 'high': 72}, 'bpm': 95,
+            'form': [{'section': 0, 'repeat': 2}],
+            'sections': [{'title': 'Verse', 'capo': 2, 'timeSignature': [3, 4],
+                          'pattern': 'D D U', 'measures': [[['3'] * 16] * 6],
+                          'chords': [['C'] + [None] * 15], 'lyrics': [['Original'] + [None] * 15]}],
+            'customChords': [{'name': 'C', 'frets': [0, 1, 0, 2, 3, None]}],
+        }, format='json').json()
+        other, token = self.create_other_user()
+        payload = {**source, 'title': 'Copy', 'owner': other.id}
+        response = self.client.post(self.song_url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        copy = response.json()
+        self.assertNotEqual(copy['id'], source['id'])
+        self.assertNotEqual(copy['sections'][0]['id'], source['sections'][0]['id'])
+        self.assertEqual(GuitarSong.objects.get(pk=copy['id']).owner, self.user)
+        for field in ['artist', 'favorite', 'melodyRange', 'form', 'bpm', 'customChords']:
+            self.assertEqual(copy[field], source[field])
+        copy['sections'][0]['lyrics'][0][0] = 'Changed'
+        self.client.put(reverse('song-detail', args=[copy['id']]), copy, format='json')
+        original = self.client.get(reverse('song-detail', args=[source['id']])).json()
+        self.assertEqual(original['sections'][0]['lyrics'][0][0], 'Original')
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+        self.assertEqual(self.client.get(reverse('song-detail', args=[copy['id']])).status_code, status.HTTP_404_NOT_FOUND)
+
     def test_rejects_invalid_voicing_plan(self):
         response = self.client.post(
             self.song_url,

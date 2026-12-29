@@ -1,0 +1,59 @@
+#guitarflow-print-root { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 20px; background: #171a1866; color: #171a18; }
+.gflow-print-dialog { display: flex; flex-direction: column; width: min(1400px, 100%); max-height: 94dvh; overflow: hidden; border-radius: 16px; background: #fff; box-shadow: 0 12px 48px #171a1840; }
+.gflow-print-header, .gflow-print-footer { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #dedcd4; }
+.gflow-print-header h2 { font-size: 18px; font-weight: 700; }
+.gflow-print-controls button { min-height: 44px; padding: 8px 16px; border: 1px solid #dedcd4; border-radius: 12px; font-size: 14px; }
+.gflow-print-controls button:disabled { opacity: .4; }
+.gflow-print-controls button:focus-visible, .gflow-print-field:focus-visible { outline: 2px solid #4d5bd2; outline-offset: 2px; }
+.gflow-print-controls .gflow-print-primary { background: #4d5bd2; color: white; border-color: #4d5bd2; }
+.gflow-print-body { display: grid; grid-template-columns: 260px minmax(0, 1fr); min-height: 0; }
+.gflow-print-settings { display: flex; flex-direction: column; gap: 16px; padding: 20px; overflow-y: auto; border-right: 1px solid #dedcd4; font-size: 14px; }
+.gflow-print-settings label { display: block; }
+.gflow-print-field { display: block; width: 100%; min-height: 44px; margin-top: 6px; padding: 0 10px; border: 1px solid #dedcd4; border-radius: 10px; background: white; }
+.gflow-print-settings .gflow-print-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.gflow-print-check input { width: 18px; height: 18px; accent-color: #4d5bd2; }
+.gflow-print-settings p { font-size: 12px; line-height: 1.7; color: #6e716b; }
+.gflow-print-settings [role="alert"] { color: #b91c1c; }
+.gflow-print-viewport { min-width: 0; overflow: auto; padding: 16px 0; background: #efede6; }
+.gflow-print-summary { margin: 0 16px 16px; font-size: 12px; color: #6e716b; }
+.gflow-print-page-wrap { position: relative; margin: 0 auto 20px; }
+.gflow-print-paper { box-sizing: border-box; position: absolute; top: 0; left: 0; transform-origin: top left; background: white; box-shadow: 0 2px 10px #171a1820; }
+.gflow-print-content { color: #171a18; font-family: 'Noto Sans TC', sans-serif; line-height: 1.5; }
+.gflow-print-measuring { position: fixed; left: -100000px; top: 0; visibility: hidden; pointer-events: none; }
+.gflow-print-block { display: flow-root; padding-bottom: 12px; }
+.gflow-print-title { padding-bottom: 12px; border-bottom: 1px solid #dedcd4; overflow-wrap: anywhere; }
+.gflow-print-title h1 { margin: 0 0 8px; font-size: 1.9em; font-weight: 700; line-height: 1.3; }
+.gflow-print-title p { margin: 4px 0; font-size: .85em; }
+.gflow-print-section-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.gflow-print-section-title h2 { min-width: 0; margin: 0; font-size: 1.15em; font-weight: 700; }
+.gflow-print-section-title p { margin: 0; font-size: .8em; }
+.gflow-print-row { display: grid; border-top: 1px solid #dedcd4; border-left: 1px solid #dedcd4; }
+.gflow-print-measure { min-width: 0; padding: 6px 10px 12px; border-right: 1px solid #dedcd4; border-bottom: 1px solid #dedcd4; overflow-wrap: anywhere; }
+.gflow-print-measure-number { font-size: 9px; color: #6e716b; margin-bottom: 4px; }
+.gflow-print-slots { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); }
+.gflow-print-slots > div { min-width: 0; padding-right: 5px; }
+.gflow-print-slots strong { display: block; font-family: 'JetBrains Mono', monospace; font-weight: 700; overflow-wrap: anywhere; }
+.gflow-print-slots p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.gflow-print-diagrams { display: flex; gap: 8px; }
+.gflow-print-diagram { width: 96px; flex-shrink: 0; text-align: center; overflow-wrap: anywhere; font-size: 12px; }
+.gflow-print-diagram > strong { font-family: 'JetBrains Mono', monospace; }
+.gflow-print-diagram p { font-size: 10px; }
+.gflow-print-footer { justify-content: flex-end; border-top: 1px solid #dedcd4; border-bottom: 0; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+@media (max-width: 767px) {
+  #guitarflow-print-root { align-items: flex-end; padding: 0; }
+  .gflow-print-dialog { max-height: 92dvh; border-radius: 16px 16px 0 0; }
+  .gflow-print-body { display: block; overflow-y: auto; }
+  .gflow-print-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; padding: 16px; gap: 12px; border-right: 0; }
+  .gflow-print-settings > label:last-of-type, .gflow-print-settings p { grid-column: 1 / -1; }
+  .gflow-print-viewport { overflow: hidden; }
+}
+@media print {
+  body.guitarflow-printing > :not(#guitarflow-print-root) { display: none !important; }
+  body.guitarflow-printing { overflow: visible !important; margin: 0 !important; }
+  #guitarflow-print-root, #guitarflow-print-root .gflow-print-dialog, #guitarflow-print-root .gflow-print-body, #guitarflow-print-root .gflow-print-viewport, #guitarflow-print-root .gflow-print-page-wrap { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; background: white !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+  #guitarflow-print-root .gflow-print-controls, #guitarflow-print-root .gflow-print-measuring { display: none !important; }
+  #guitarflow-print-root .gflow-print-paper { position: static !important; width: auto !important; min-height: 0 !important; padding: 0 !important; transform: none !important; box-shadow: none !important; break-after: page; }
+  #guitarflow-print-root .gflow-print-page-wrap:last-child .gflow-print-paper { break-after: auto; }
+  #guitarflow-print-root .gflow-print-block { break-inside: avoid; }
+  #guitarflow-print-root .gflow-print-diagram * { background: transparent !important; border: 0 !important; }
+}

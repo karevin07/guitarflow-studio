@@ -73,6 +73,7 @@ export const useKeyboardShortcuts = ({
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (viewMode === 'home') return;
+      if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
 
       if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
         const tag = document.activeElement?.tagName;
@@ -84,7 +85,12 @@ export const useKeyboardShortcuts = ({
       }
 
       // Undo/Redo
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); return; }
+      // Uncommitted chord/lyric inputs keep the browser's native text undo.
+      const focused = document.activeElement;
+      const nativeTextUndo = (focused?.tagName === 'INPUT' || focused?.tagName === 'TEXTAREA')
+        && focused.getAttribute('aria-label') !== '歌曲名稱';
+      if ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase()) && nativeTextUndo) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); return; }
 
       // Skip if focus is in a text input
